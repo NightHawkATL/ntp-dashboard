@@ -8,8 +8,11 @@
     "pre-update-release"
   ],
   "branchPrefix": "renovate/",
+  "commitMessagePrefix": "chore(deps): ",
+  "ignoreUnstable": true,
   "labels": [
-    "dependencies"
+    "dependencies",
+    "chore"
   ],
   "assignees": [
     "NightHawk-ATL"
@@ -19,6 +22,14 @@
     "before 6am on monday"
   ],
   "automerge": false,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "labels": [
+      "dependencies",
+      "chore",
+      "security"
+    ]
+  },
   "enabledManagers": [
     "pip_requirements",
     "dockerfile",
