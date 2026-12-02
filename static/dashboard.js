@@ -167,9 +167,9 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
         };
 
         function parseOffsetSeconds(offsetStr) {
-            if (!offsetStr || typeof offsetStr !== 'string') return 0;
+            if (!offsetStr || typeof offsetStr !== 'string') return null;
             const match = offsetStr.match(/([+-]?\d+(?:\.\d+)?)\s*seconds?/i);
-            return match ? Math.abs(parseFloat(match[1])) : 0;
+            return match ? Math.abs(parseFloat(match[1])) : null;
         }
 
         function setOffsetDisplayMode(mode) {
@@ -346,12 +346,13 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                     return;
                 }
                 
+                const offsetSeconds = parseOffsetSeconds(d.offset);
                 offsetEl.innerText = d.offset || 'Waiting for sync...';
                 offsetEl.className = "text-xl font-mono font-bold text-green-500";
-                heartbeatState.connected = true;
+                heartbeatState.connected = offsetSeconds !== null;
                 heartbeatState.hasData = true;
                 heartbeatState.offsetText = d.offset || 'Waiting for sync...';
-                heartbeatState.offsetSeconds = parseOffsetSeconds(d.offset);
+                heartbeatState.offsetSeconds = offsetSeconds ?? 0;
                 heartbeatState.color = heartbeatState.offsetSeconds > 0.05 ? '#ef4444' : (heartbeatState.offsetSeconds > 0.001 ? '#f59e0b' : '#22c55e');
                 if (analogEl) analogEl.title = heartbeatState.offsetText;
                 
@@ -367,6 +368,9 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 }).join('');
             } catch(e) {
                 console.error("NTP Fetch Failed", e);
+                heartbeatState.connected = false;
+                heartbeatState.hasData = true;
+                heartbeatState.offsetText = "Disconnected / Error";
             }
         }
 
