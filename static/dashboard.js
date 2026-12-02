@@ -151,25 +151,28 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
     }
 });
 
-        // 4. NTP Data Polling (2 Seconds) & Analog Heartbeat Display
+        // 4. NTP Data Polling (2 Seconds) & System Offset Chart (5 Second Samples)
+        const CHART_WINDOW_MS = 5 * 60 * 1000;
+        const CHART_SAMPLE_MS = 5000;
         const heartbeatState = {
             mode: localStorage.offsetDisplayMode || 'analog',
             connected: false,
             hasData: false,
-            offsetSeconds: 0,
+            signedOffset: null,
             offsetText: 'Loading...',
             color: '#22c55e',
-            samples: [],
-            phase: 0,
-            beatPending: false,
-            lastFrameTime: 0,
-            rafId: null
+            samples: []
         };
 
-        function parseOffsetSeconds(offsetStr) {
+        // Seconds; positive when the local clock is fast of NTP time, negative when slow.
+        function parseSignedOffset(offsetStr) {
             if (!offsetStr || typeof offsetStr !== 'string') return null;
             const match = offsetStr.match(/([+-]?\d+(?:\.\d+)?)\s*seconds?/i);
-            return match ? Math.abs(parseFloat(match[1])) : null;
+            if (!match) return null;
+            const magnitude = Math.abs(parseFloat(match[1]));
+            if (/\bslow\b/i.test(offsetStr)) return -magnitude;
+            if (/\bfast\b/i.test(offsetStr)) return magnitude;
+            return parseFloat(match[1]);
         }
 
         function setOffsetDisplayMode(mode) {
@@ -196,7 +199,7 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                     btnAnalog.classList.remove(...inactiveClasses);
                     btnDigital.classList.remove(...activeClasses);
                     btnDigital.classList.add(...inactiveClasses);
-                    startHeartbeatLoop();
+                    drawOffsetChart();
                 } else {
                     btnDigital.classList.add(...activeClasses);
                     btnDigital.classList.remove(...inactiveClasses);
@@ -206,126 +209,97 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             }
         }
 
-        function ecgWaveform(phase) {
-            // Normalized ECG cycle in [0, 1): P wave, QRS spike, T wave
-            if (phase >= 0.08 && phase < 0.16) {
-                return 0.14 * Math.sin(((phase - 0.08) / 0.08) * Math.PI);
-            }
-            if (phase >= 0.22 && phase < 0.25) {
-                return -0.22 * ((phase - 0.22) / 0.03);
-            }
-            if (phase >= 0.25 && phase < 0.29) {
-                return -0.22 + 1.17 * ((phase - 0.25) / 0.04);
-            }
-            if (phase >= 0.29 && phase < 0.33) {
-                return 0.95 - 1.30 * ((phase - 0.29) / 0.04);
-            }
-            if (phase >= 0.33 && phase < 0.36) {
-                return -0.35 + 0.35 * ((phase - 0.33) / 0.03);
-            }
-            if (phase >= 0.46 && phase < 0.58) {
-                return 0.24 * Math.sin(((phase - 0.46) / 0.12) * Math.PI);
-            }
-            return 0;
-        }
-
-        function renderHeartbeatFrame(timestamp) {
-            heartbeatState.rafId = null;
+        // Rolling chart: one point per 5 s sample, zero line in the middle, last 5 minutes.
+        // Points above the line are fast of NTP time, points below are slow.
+        function drawOffsetChart() {
             if (heartbeatState.mode !== 'analog') return;
 
             const canvas = document.getElementById('heartbeatCanvas');
             if (!canvas) return;
 
             const rect = canvas.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-                const dpr = window.devicePixelRatio || 1;
-                const targetW = Math.round(rect.width * dpr);
-                const targetH = Math.round(rect.height * dpr);
-                if (canvas.width !== targetW || canvas.height !== targetH) {
-                    canvas.width = targetW;
-                    canvas.height = targetH;
-                }
+            if (rect.width === 0 || rect.height === 0) return;
 
-                const ctx = canvas.getContext('2d');
-                const w = canvas.width;
-                const h = canvas.height;
-                const dt = heartbeatState.lastFrameTime ? Math.min((timestamp - heartbeatState.lastFrameTime) / 1000, 0.1) : 0.016;
-                heartbeatState.lastFrameTime = timestamp;
-
-                const maxSamples = Math.max(80, Math.floor(rect.width / 2));
-                if (heartbeatState.samples.length > maxSamples) {
-                    heartbeatState.samples.splice(0, heartbeatState.samples.length - maxSamples);
-                }
-
-                let yVal = 0;
-                if (heartbeatState.connected && heartbeatState.hasData) {
-                    const beatsPerSec = heartbeatState.offsetSeconds > 0.05 ? 1.5 : 1.0;
-                    heartbeatState.phase = (heartbeatState.phase + dt * beatsPerSec) % 1;
-                    yVal = ecgWaveform(heartbeatState.phase);
-                } else {
-                    yVal = 0;
-                }
-                heartbeatState.samples.push(yVal);
-
-                ctx.clearRect(0, 0, w, h);
-
-                // Subtle center baseline
-                const midY = h * 0.56;
-                ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
-                ctx.lineWidth = Math.max(1, dpr);
-                ctx.beginPath();
-                ctx.moveTo(0, midY);
-                ctx.lineTo(w, midY);
-                ctx.stroke();
-
-                // ECG trace
-                const strokeColor = heartbeatState.connected ? heartbeatState.color : '#ef4444';
-                ctx.strokeStyle = strokeColor;
-                ctx.lineWidth = Math.max(1.8, 1.8 * dpr);
-                ctx.lineJoin = 'round';
-                ctx.lineCap = 'round';
-                ctx.shadowColor = strokeColor;
-                ctx.shadowBlur = 6 * dpr;
-
-                ctx.beginPath();
-                const count = heartbeatState.samples.length;
-                const amp = h * 0.42;
-                for (let i = 0; i < count; i++) {
-                    const x = (i / Math.max(1, maxSamples - 1)) * w;
-                    const y = midY - heartbeatState.samples[i] * amp;
-                    if (i === 0) ctx.moveTo(x, y);
-                    else ctx.lineTo(x, y);
-                }
-                ctx.stroke();
-                ctx.shadowBlur = 0;
-
-                // Glowing leading dot
-                if (count > 0) {
-                    const lastX = ((count - 1) / Math.max(1, maxSamples - 1)) * w;
-                    const lastY = midY - heartbeatState.samples[count - 1] * amp;
-                    ctx.fillStyle = strokeColor;
-                    ctx.beginPath();
-                    ctx.arc(lastX, lastY, 2.5 * dpr, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-
-                if (!heartbeatState.connected && heartbeatState.hasData) {
-                    ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
-                    ctx.font = `bold ${Math.round(10 * dpr)}px monospace`;
-                    ctx.fillText('NO SIGNAL', 8 * dpr, 14 * dpr);
-                }
+            const dpr = window.devicePixelRatio || 1;
+            const w = Math.round(rect.width * dpr);
+            const h = Math.round(rect.height * dpr);
+            if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
             }
 
-            heartbeatState.rafId = requestAnimationFrame(renderHeartbeatFrame);
-        }
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
 
-        function startHeartbeatLoop() {
-            if (heartbeatState.rafId === null && heartbeatState.mode === 'analog') {
-                heartbeatState.lastFrameTime = 0;
-                heartbeatState.rafId = requestAnimationFrame(renderHeartbeatFrame);
+            const start = Date.now() - CHART_WINDOW_MS;
+            const xOf = t => ((t - start) / CHART_WINDOW_MS) * w;
+            const visible = heartbeatState.samples.filter(s => s.t >= start);
+            const points = visible.filter(s => s.v !== null);
+            const maxAbs = points.reduce((m, s) => Math.max(m, Math.abs(s.v)), 0);
+            const scale = Math.max(0.001, maxAbs * 1.2);
+            const midY = h / 2;
+            const yOf = v => midY - (v / scale) * h * 0.42;
+
+            // Zero line
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+            ctx.lineWidth = Math.max(1, dpr);
+            ctx.beginPath();
+            ctx.moveTo(0, midY);
+            ctx.lineTo(w, midY);
+            ctx.stroke();
+
+            // Connected trace; a null sample breaks the line
+            ctx.strokeStyle = heartbeatState.color;
+            ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            let penDown = false;
+            for (const s of visible) {
+                if (s.v === null) {
+                    penDown = false;
+                    continue;
+                }
+                if (penDown) ctx.lineTo(xOf(s.t), yOf(s.v));
+                else ctx.moveTo(xOf(s.t), yOf(s.v));
+                penDown = true;
+            }
+            ctx.stroke();
+
+            // One dot per sample
+            ctx.fillStyle = heartbeatState.color;
+            for (const s of points) {
+                ctx.beginPath();
+                ctx.arc(xOf(s.t), yOf(s.v), 2.2 * dpr, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Scale labels (half-height in ms)
+            const scaleMs = (scale * 1000).toFixed(1);
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+            ctx.font = `${Math.round(10 * dpr)}px monospace`;
+            ctx.fillText(`+${scaleMs} ms`, 6 * dpr, 12 * dpr);
+            ctx.fillText(`-${scaleMs} ms`, 6 * dpr, h - 4 * dpr);
+
+            if (!heartbeatState.connected && heartbeatState.hasData) {
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+                ctx.font = `bold ${Math.round(10 * dpr)}px monospace`;
+                ctx.fillText('NO SIGNAL', w - 90 * dpr, 12 * dpr);
             }
         }
 
+        // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 5 minutes.
+        function sampleOffset() {
+            const now = Date.now();
+            const value = heartbeatState.connected ? heartbeatState.signedOffset : null;
+            heartbeatState.samples.push({ t: now, v: value });
+            const cutoff = now - CHART_WINDOW_MS;
+            heartbeatState.samples = heartbeatState.samples.filter(s => s.t >= cutoff);
+            drawOffsetChart();
+        }
+
+        window.addEventListener('resize', drawOffsetChart);
+        setInterval(sampleOffset, CHART_SAMPLE_MS);
+        setInterval(drawOffsetChart, 1000);
         setOffsetDisplayMode(heartbeatState.mode);
 
         async function fetchNTP() {
@@ -346,14 +320,15 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                     return;
                 }
                 
-                const offsetSeconds = parseOffsetSeconds(d.offset);
+                const signedOffset = parseSignedOffset(d.offset);
                 offsetEl.innerText = d.offset || 'Waiting for sync...';
                 offsetEl.className = "text-xl font-mono font-bold text-green-500";
-                heartbeatState.connected = offsetSeconds !== null;
+                heartbeatState.connected = signedOffset !== null;
                 heartbeatState.hasData = true;
                 heartbeatState.offsetText = d.offset || 'Waiting for sync...';
-                heartbeatState.offsetSeconds = offsetSeconds ?? 0;
-                heartbeatState.color = heartbeatState.offsetSeconds > 0.05 ? '#ef4444' : (heartbeatState.offsetSeconds > 0.001 ? '#f59e0b' : '#22c55e');
+                heartbeatState.signedOffset = signedOffset;
+                const magnitude = Math.abs(signedOffset ?? 0);
+                heartbeatState.color = magnitude > 0.05 ? '#ef4444' : (magnitude > 0.001 ? '#f59e0b' : '#22c55e');
                 if (analogEl) analogEl.title = heartbeatState.offsetText;
                 
                 document.getElementById('ntpTableBody').innerHTML = (d.sources ||[]).map(s => {
