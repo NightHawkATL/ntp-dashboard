@@ -151,22 +151,210 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
     }
 });
 
-        // 4. NTP Data Polling (2 Seconds)
+        // 4. NTP Data Polling (2 Seconds) & Analog Heartbeat Display
+        const heartbeatState = {
+            mode: localStorage.offsetDisplayMode || 'analog',
+            connected: false,
+            hasData: false,
+            offsetSeconds: 0,
+            offsetText: 'Loading...',
+            color: '#22c55e',
+            samples: [],
+            phase: 0,
+            beatPending: false,
+            lastFrameTime: 0,
+            rafId: null
+        };
+
+        function parseOffsetSeconds(offsetStr) {
+            if (!offsetStr || typeof offsetStr !== 'string') return null;
+            const match = offsetStr.match(/([+-]?\d+(?:\.\d+)?)\s*seconds?/i);
+            return match ? Math.abs(parseFloat(match[1])) : null;
+        }
+
+        function setOffsetDisplayMode(mode) {
+            const normalized = mode === 'digital' ? 'digital' : 'analog';
+            heartbeatState.mode = normalized;
+            localStorage.offsetDisplayMode = normalized;
+
+            const digitalEl = document.getElementById('sysOffsetDigital');
+            const analogEl = document.getElementById('sysOffsetAnalog');
+            const btnAnalog = document.getElementById('offsetModeAnalog');
+            const btnDigital = document.getElementById('offsetModeDigital');
+
+            if (digitalEl && analogEl) {
+                digitalEl.classList.toggle('hidden', normalized !== 'digital');
+                analogEl.classList.toggle('hidden', normalized !== 'analog');
+            }
+
+            const activeClasses = ['bg-white', 'dark:bg-gray-800', 'shadow-sm', 'text-primary-500'];
+            const inactiveClasses = ['text-gray-500', 'hover:text-gray-900', 'dark:hover:text-gray-100'];
+
+            if (btnAnalog && btnDigital) {
+                if (normalized === 'analog') {
+                    btnAnalog.classList.add(...activeClasses);
+                    btnAnalog.classList.remove(...inactiveClasses);
+                    btnDigital.classList.remove(...activeClasses);
+                    btnDigital.classList.add(...inactiveClasses);
+                    startHeartbeatLoop();
+                } else {
+                    btnDigital.classList.add(...activeClasses);
+                    btnDigital.classList.remove(...inactiveClasses);
+                    btnAnalog.classList.remove(...activeClasses);
+                    btnAnalog.classList.add(...inactiveClasses);
+                }
+            }
+        }
+
+        function ecgWaveform(phase) {
+            // Normalized ECG cycle in [0, 1): P wave, QRS spike, T wave
+            if (phase >= 0.08 && phase < 0.16) {
+                return 0.14 * Math.sin(((phase - 0.08) / 0.08) * Math.PI);
+            }
+            if (phase >= 0.22 && phase < 0.25) {
+                return -0.22 * ((phase - 0.22) / 0.03);
+            }
+            if (phase >= 0.25 && phase < 0.29) {
+                return -0.22 + 1.17 * ((phase - 0.25) / 0.04);
+            }
+            if (phase >= 0.29 && phase < 0.33) {
+                return 0.95 - 1.30 * ((phase - 0.29) / 0.04);
+            }
+            if (phase >= 0.33 && phase < 0.36) {
+                return -0.35 + 0.35 * ((phase - 0.33) / 0.03);
+            }
+            if (phase >= 0.46 && phase < 0.58) {
+                return 0.24 * Math.sin(((phase - 0.46) / 0.12) * Math.PI);
+            }
+            return 0;
+        }
+
+        function renderHeartbeatFrame(timestamp) {
+            heartbeatState.rafId = null;
+            if (heartbeatState.mode !== 'analog') return;
+
+            const canvas = document.getElementById('heartbeatCanvas');
+            if (!canvas) return;
+
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                const dpr = window.devicePixelRatio || 1;
+                const targetW = Math.round(rect.width * dpr);
+                const targetH = Math.round(rect.height * dpr);
+                if (canvas.width !== targetW || canvas.height !== targetH) {
+                    canvas.width = targetW;
+                    canvas.height = targetH;
+                }
+
+                const ctx = canvas.getContext('2d');
+                const w = canvas.width;
+                const h = canvas.height;
+                const dt = heartbeatState.lastFrameTime ? Math.min((timestamp - heartbeatState.lastFrameTime) / 1000, 0.1) : 0.016;
+                heartbeatState.lastFrameTime = timestamp;
+
+                const maxSamples = Math.max(80, Math.floor(rect.width / 2));
+                if (heartbeatState.samples.length > maxSamples) {
+                    heartbeatState.samples.splice(0, heartbeatState.samples.length - maxSamples);
+                }
+
+                let yVal = 0;
+                if (heartbeatState.connected && heartbeatState.hasData) {
+                    const beatsPerSec = heartbeatState.offsetSeconds > 0.05 ? 1.5 : 1.0;
+                    heartbeatState.phase = (heartbeatState.phase + dt * beatsPerSec) % 1;
+                    yVal = ecgWaveform(heartbeatState.phase);
+                } else {
+                    yVal = 0;
+                }
+                heartbeatState.samples.push(yVal);
+
+                ctx.clearRect(0, 0, w, h);
+
+                // Subtle center baseline
+                const midY = h * 0.56;
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+                ctx.lineWidth = Math.max(1, dpr);
+                ctx.beginPath();
+                ctx.moveTo(0, midY);
+                ctx.lineTo(w, midY);
+                ctx.stroke();
+
+                // ECG trace
+                const strokeColor = heartbeatState.connected ? heartbeatState.color : '#ef4444';
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = Math.max(1.8, 1.8 * dpr);
+                ctx.lineJoin = 'round';
+                ctx.lineCap = 'round';
+                ctx.shadowColor = strokeColor;
+                ctx.shadowBlur = 6 * dpr;
+
+                ctx.beginPath();
+                const count = heartbeatState.samples.length;
+                const amp = h * 0.42;
+                for (let i = 0; i < count; i++) {
+                    const x = (i / Math.max(1, maxSamples - 1)) * w;
+                    const y = midY - heartbeatState.samples[i] * amp;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+
+                // Glowing leading dot
+                if (count > 0) {
+                    const lastX = ((count - 1) / Math.max(1, maxSamples - 1)) * w;
+                    const lastY = midY - heartbeatState.samples[count - 1] * amp;
+                    ctx.fillStyle = strokeColor;
+                    ctx.beginPath();
+                    ctx.arc(lastX, lastY, 2.5 * dpr, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+
+                if (!heartbeatState.connected && heartbeatState.hasData) {
+                    ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+                    ctx.font = `bold ${Math.round(10 * dpr)}px monospace`;
+                    ctx.fillText('NO SIGNAL', 8 * dpr, 14 * dpr);
+                }
+            }
+
+            heartbeatState.rafId = requestAnimationFrame(renderHeartbeatFrame);
+        }
+
+        function startHeartbeatLoop() {
+            if (heartbeatState.rafId === null && heartbeatState.mode === 'analog') {
+                heartbeatState.lastFrameTime = 0;
+                heartbeatState.rafId = requestAnimationFrame(renderHeartbeatFrame);
+            }
+        }
+
+        setOffsetDisplayMode(heartbeatState.mode);
+
         async function fetchNTP() {
             try {
                 const res = await fetch('/api/ntp', { cache: 'no-store' });
                 const d = await res.json();
                 
                 const offsetEl = document.getElementById('sysOffset');
+                const analogEl = document.getElementById('sysOffsetAnalog');
                 if(d.error) {
                     offsetEl.innerText = "Disconnected / Error";
                     offsetEl.className = "text-xl font-mono font-bold text-red-500";
+                    heartbeatState.connected = false;
+                    heartbeatState.hasData = true;
+                    heartbeatState.offsetText = "Disconnected / Error";
+                    if (analogEl) analogEl.title = heartbeatState.offsetText;
                     document.getElementById('ntpTableBody').innerHTML = `<tr><td colspan="7" class="p-4 text-red-500 whitespace-pre-wrap">${d.error}</td></tr>`;
                     return;
                 }
                 
+                const offsetSeconds = parseOffsetSeconds(d.offset);
                 offsetEl.innerText = d.offset || 'Waiting for sync...';
                 offsetEl.className = "text-xl font-mono font-bold text-green-500";
+                heartbeatState.connected = offsetSeconds !== null;
+                heartbeatState.hasData = true;
+                heartbeatState.offsetText = d.offset || 'Waiting for sync...';
+                heartbeatState.offsetSeconds = offsetSeconds ?? 0;
+                heartbeatState.color = heartbeatState.offsetSeconds > 0.05 ? '#ef4444' : (heartbeatState.offsetSeconds > 0.001 ? '#f59e0b' : '#22c55e');
+                if (analogEl) analogEl.title = heartbeatState.offsetText;
                 
                 document.getElementById('ntpTableBody').innerHTML = (d.sources ||[]).map(s => {
                     const isFocus = s.name.includes('PPS') || s.name.includes('GPS') || s.state.includes('*');
@@ -180,6 +368,9 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 }).join('');
             } catch(e) {
                 console.error("NTP Fetch Failed", e);
+                heartbeatState.connected = false;
+                heartbeatState.hasData = true;
+                heartbeatState.offsetText = "Disconnected / Error";
             }
         }
 

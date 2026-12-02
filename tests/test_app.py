@@ -26,6 +26,10 @@ class TestNTPDashboardApp(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         # Ensure our test version string appears somewhere in the rendered HTML
         self.assertIn(b'test-v1', response.data)
+        # Ensure the Analog/Digital System Time Offset toggle & heartbeat canvas exist
+        self.assertIn(b'id="offsetModeAnalog"', response.data)
+        self.assertIn(b'id="offsetModeDigital"', response.data)
+        self.assertIn(b'id="heartbeatCanvas"', response.data)
 
     def test_manifest_route(self):
         """Test that the PWA manifest loads successfully."""
