@@ -1,4 +1,4 @@
-FROM python:3.13.16-alpine3.23
+FROM python:3.13.18-alpine3.23
 
 WORKDIR /app
 
@@ -10,16 +10,25 @@ RUN set -eux; \
         if [ "$INSTALL_GPSD_CLIENTS" = "true" ]; then \
                 apk add --no-cache gpsd-clients; \
         fi
-RUN apk upgrade --no-cache musl && apk add --no-cache gnutls=3.8.13-r0 p11-kit=0.26.2-r0 expat=2.8.5-r0
+RUN apk upgrade --no-cache musl && apk add --no-cache \
+        gnutls=3.8.14-r0 \
+        p11-kit=0.26.2-r0 \
+        expat=2.11.0-r0 \
+        libcrypto3=3.5.10-r0 \
+        libssl3=3.5.10-r0 \
+        brotli-libs=1.2.1-r0 \
+        zlib=1.4-r0 \
+        libffi
 
 # 2. Download Tailwind CSS locally
 RUN mkdir -p /app/static && wget -q https://cdn.tailwindcss.com/ -O /app/static/tailwindcss.js
 
 # 3. Install Python requirements
 COPY requirements.txt .
-RUN apk add --no-cache build-base libffi-dev openssl-dev=3.5.9-r0 libcrypto3=3.5.9-r0 libssl3=3.5.9-r0 python3-dev
-RUN pip install --no-cache-dir --upgrade "pip==26.2.0" \
-    && pip install --no-cache-dir -r requirements.txt
+RUN apk add --no-cache --virtual .build-deps build-base libffi-dev openssl-dev=3.5.10-r0 python3-dev \
+    && pip install --no-cache-dir --upgrade "pip==26.3" \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apk del --no-network .build-deps
 
 # 4. Copy the app files (.dockerignore will block the junk automatically)
 COPY . .
