@@ -236,7 +236,7 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             const visible = heartbeatState.samples.filter(s => s.t >= start);
             const points = visible.filter(s => s.v !== null);
             const maxAbs = points.reduce((m, s) => Math.max(m, Math.abs(s.v)), 0);
-            const scale = Math.max(0.001, maxAbs * 1.2);
+            const scale = Math.max(1e-7, maxAbs * 1.2);
             const midY = h / 2;
             const yOf = v => midY - (v / scale) * h * 0.42;
 
@@ -273,18 +273,24 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 ctx.fill();
             }
 
-            // Scale labels (half-height in ms)
-            const scaleMs = (scale * 1000).toFixed(1);
+            const scaleLabel = formatOffset(scale);
             ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
             ctx.font = `${Math.round(10 * dpr)}px monospace`;
-            ctx.fillText(`+${scaleMs} ms`, 6 * dpr, 12 * dpr);
-            ctx.fillText(`-${scaleMs} ms`, 6 * dpr, h - 4 * dpr);
+            ctx.fillText(`+${scaleLabel}`, 6 * dpr, 12 * dpr);
+            ctx.fillText(`-${scaleLabel}`, 6 * dpr, h - 4 * dpr);
 
             if (!heartbeatState.connected && heartbeatState.hasData) {
                 ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
                 ctx.font = `bold ${Math.round(10 * dpr)}px monospace`;
                 ctx.fillText('NO SIGNAL', w - 90 * dpr, 12 * dpr);
             }
+        }
+
+        // Seconds to a label: µs below 1 ms, ms otherwise.
+        function formatOffset(seconds) {
+            return Math.abs(seconds) < 1e-3
+                ? `${(seconds * 1e6).toFixed(2)} µs`
+                : `${(seconds * 1e3).toFixed(2)} ms`;
         }
 
         // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 5 minutes.
