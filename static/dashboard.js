@@ -154,6 +154,18 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
         // 4. NTP Data Polling (2 Seconds) & System Offset Chart (5 Second Samples)
         const CHART_WINDOW_MS = 2 * 60 * 1000;
         const CHART_SAMPLE_MS = 5000;
+        const CHART_STORAGE_KEY = 'offsetSamples';
+
+        function loadOffsetSamples() {
+            try {
+                const stored = JSON.parse(localStorage.getItem(CHART_STORAGE_KEY) || '[]');
+                const cutoff = Date.now() - CHART_WINDOW_MS;
+                return Array.isArray(stored) ? stored.filter(s => s && s.t >= cutoff) : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
         const heartbeatState = {
             mode: localStorage.offsetDisplayMode || 'analog',
             connected: false,
@@ -161,7 +173,7 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             signedOffset: null,
             offsetText: 'Loading...',
             color: '#22c55e',
-            samples: []
+            samples: loadOffsetSamples()
         };
 
         // Seconds; positive when the local clock is fast of NTP time, negative when slow.
@@ -298,13 +310,18 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 : `${sign}${(seconds * 1e3).toFixed(2)} ms`;
         }
 
-        // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 5 minutes.
+        // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 2 minutes.
         function sampleOffset() {
             const now = Date.now();
             const value = heartbeatState.connected ? heartbeatState.signedOffset : null;
             heartbeatState.samples.push({ t: now, v: value });
             const cutoff = now - CHART_WINDOW_MS;
             heartbeatState.samples = heartbeatState.samples.filter(s => s.t >= cutoff);
+            try {
+                localStorage.setItem(CHART_STORAGE_KEY, JSON.stringify(heartbeatState.samples));
+            } catch (e) {
+                // Storage full or disabled; the chart still works without persistence.
+            }
             drawOffsetChart();
         }
 
