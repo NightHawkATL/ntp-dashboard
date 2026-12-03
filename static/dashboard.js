@@ -152,7 +152,7 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
 });
 
         // 4. NTP Data Polling (2 Seconds) & System Offset Chart (5 Second Samples)
-        const CHART_WINDOW_MS = 5 * 60 * 1000;
+        const CHART_WINDOW_MS = 2 * 60 * 1000;
         const CHART_SAMPLE_MS = 5000;
         const heartbeatState = {
             mode: localStorage.offsetDisplayMode || 'analog',
@@ -209,8 +209,8 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             }
         }
 
-        // Rolling chart: one point per 5 s sample, zero line in the middle, last 5 minutes.
-        // Points above the line are fast of NTP time, points below are slow.
+        // Rolling chart: one point per 5 s sample over the last 2 minutes, y-range fits visible values.
+        // Points above the zero line are fast of NTP time, points below are slow.
         function drawOffsetChart() {
             if (heartbeatState.mode !== 'analog') return;
 
@@ -235,18 +235,23 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             const xOf = t => ((t - start) / CHART_WINDOW_MS) * w;
             const visible = heartbeatState.samples.filter(s => s.t >= start);
             const points = visible.filter(s => s.v !== null);
-            const maxAbs = points.reduce((m, s) => Math.max(m, Math.abs(s.v)), 0);
-            const scale = Math.max(1e-7, maxAbs * 1.2);
-            const midY = h / 2;
-            const yOf = v => midY - (v / scale) * h * 0.42;
+            const values = points.map(s => s.v);
+            let lo = values.length ? Math.min(...values) : -1e-7;
+            let hi = values.length ? Math.max(...values) : 1e-7;
+            const pad = Math.max(hi - lo, 1e-7) * 0.15;
+            lo -= pad;
+            hi += pad;
+            const yOf = v => h - ((v - lo) / (hi - lo)) * h;
 
-            // Zero line
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-            ctx.lineWidth = Math.max(1, dpr);
-            ctx.beginPath();
-            ctx.moveTo(0, midY);
-            ctx.lineTo(w, midY);
-            ctx.stroke();
+            // Zero line, drawn only when zero is inside the visible range
+            if (lo < 0 && hi > 0) {
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+                ctx.lineWidth = Math.max(1, dpr);
+                ctx.beginPath();
+                ctx.moveTo(0, yOf(0));
+                ctx.lineTo(w, yOf(0));
+                ctx.stroke();
+            }
 
             // Connected trace; a null sample breaks the line
             ctx.strokeStyle = heartbeatState.color;
@@ -273,11 +278,10 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 ctx.fill();
             }
 
-            const scaleLabel = formatOffset(scale);
             ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
             ctx.font = `${Math.round(10 * dpr)}px monospace`;
-            ctx.fillText(`+${scaleLabel}`, 6 * dpr, 12 * dpr);
-            ctx.fillText(`-${scaleLabel}`, 6 * dpr, h - 4 * dpr);
+            ctx.fillText(formatOffset(hi), 6 * dpr, 12 * dpr);
+            ctx.fillText(formatOffset(lo), 6 * dpr, h - 4 * dpr);
 
             if (!heartbeatState.connected && heartbeatState.hasData) {
                 ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
@@ -286,11 +290,12 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
             }
         }
 
-        // Seconds to a label: µs below 1 ms, ms otherwise.
+        // Seconds to a signed label: µs below 1 ms, ms otherwise.
         function formatOffset(seconds) {
+            const sign = seconds > 0 ? '+' : '';
             return Math.abs(seconds) < 1e-3
-                ? `${(seconds * 1e6).toFixed(2)} µs`
-                : `${(seconds * 1e3).toFixed(2)} ms`;
+                ? `${sign}${(seconds * 1e6).toFixed(2)} µs`
+                : `${sign}${(seconds * 1e3).toFixed(2)} ms`;
         }
 
         // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 5 minutes.
