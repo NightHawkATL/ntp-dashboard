@@ -151,22 +151,213 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
     }
 });
 
-        // 4. NTP Data Polling (2 Seconds)
+        // 4. NTP Data Polling (2 Seconds) & System Offset Chart (5 Second Samples)
+        const CHART_WINDOW_MS = 2 * 60 * 1000;
+        const CHART_SAMPLE_MS = 5000;
+        const CHART_STORAGE_KEY = 'offsetSamples';
+
+        function loadOffsetSamples() {
+            try {
+                const stored = JSON.parse(localStorage.getItem(CHART_STORAGE_KEY) || '[]');
+                const cutoff = Date.now() - CHART_WINDOW_MS;
+                return Array.isArray(stored) ? stored.filter(s => s && s.t >= cutoff) : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        const heartbeatState = {
+            mode: localStorage.offsetDisplayMode || 'analog',
+            connected: false,
+            hasData: false,
+            signedOffset: null,
+            offsetText: 'Loading...',
+            color: '#22c55e',
+            samples: loadOffsetSamples()
+        };
+
+        // Seconds; positive when the local clock is fast of NTP time, negative when slow.
+        function parseSignedOffset(offsetStr) {
+            if (!offsetStr || typeof offsetStr !== 'string') return null;
+            const match = offsetStr.match(/([+-]?\d+(?:\.\d+)?)\s*seconds?/i);
+            if (!match) return null;
+            const magnitude = Math.abs(parseFloat(match[1]));
+            if (/\bslow\b/i.test(offsetStr)) return -magnitude;
+            if (/\bfast\b/i.test(offsetStr)) return magnitude;
+            return parseFloat(match[1]);
+        }
+
+        function setOffsetDisplayMode(mode) {
+            const normalized = mode === 'digital' ? 'digital' : 'analog';
+            heartbeatState.mode = normalized;
+            localStorage.offsetDisplayMode = normalized;
+
+            const digitalEl = document.getElementById('sysOffsetDigital');
+            const analogEl = document.getElementById('sysOffsetAnalog');
+            const btnAnalog = document.getElementById('offsetModeAnalog');
+            const btnDigital = document.getElementById('offsetModeDigital');
+
+            if (digitalEl && analogEl) {
+                digitalEl.classList.toggle('hidden', normalized !== 'digital');
+                analogEl.classList.toggle('hidden', normalized !== 'analog');
+            }
+
+            const activeClasses = ['bg-white', 'dark:bg-gray-800', 'shadow-sm', 'text-primary-500'];
+            const inactiveClasses = ['text-gray-500', 'hover:text-gray-900', 'dark:hover:text-gray-100'];
+
+            if (btnAnalog && btnDigital) {
+                if (normalized === 'analog') {
+                    btnAnalog.classList.add(...activeClasses);
+                    btnAnalog.classList.remove(...inactiveClasses);
+                    btnDigital.classList.remove(...activeClasses);
+                    btnDigital.classList.add(...inactiveClasses);
+                    drawOffsetChart();
+                } else {
+                    btnDigital.classList.add(...activeClasses);
+                    btnDigital.classList.remove(...inactiveClasses);
+                    btnAnalog.classList.remove(...activeClasses);
+                    btnAnalog.classList.add(...inactiveClasses);
+                }
+            }
+        }
+
+        // Rolling chart: one point per 5 s sample over the last 2 minutes, y-range fits visible values.
+        // Points above the zero line are fast of NTP time, points below are slow.
+        function drawOffsetChart() {
+            if (heartbeatState.mode !== 'analog') return;
+
+            const canvas = document.getElementById('heartbeatCanvas');
+            if (!canvas) return;
+
+            const rect = canvas.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+
+            const dpr = window.devicePixelRatio || 1;
+            const w = Math.round(rect.width * dpr);
+            const h = Math.round(rect.height * dpr);
+            if (canvas.width !== w || canvas.height !== h) {
+                canvas.width = w;
+                canvas.height = h;
+            }
+
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+
+            const start = Date.now() - CHART_WINDOW_MS;
+            const xOf = t => ((t - start) / CHART_WINDOW_MS) * w;
+            const visible = heartbeatState.samples.filter(s => s.t >= start);
+            const points = visible.filter(s => s.v !== null);
+            const values = points.map(s => s.v);
+            let lo = values.length ? Math.min(...values) : -1e-7;
+            let hi = values.length ? Math.max(...values) : 1e-7;
+            const pad = Math.max(hi - lo, 1e-7) * 0.15;
+            lo -= pad;
+            hi += pad;
+            const yOf = v => h - ((v - lo) / (hi - lo)) * h;
+
+            // Zero line, drawn only when zero is inside the visible range
+            if (lo < 0 && hi > 0) {
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+                ctx.lineWidth = Math.max(1, dpr);
+                ctx.beginPath();
+                ctx.moveTo(0, yOf(0));
+                ctx.lineTo(w, yOf(0));
+                ctx.stroke();
+            }
+
+            // Connected trace; a null sample breaks the line
+            ctx.strokeStyle = heartbeatState.color;
+            ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
+            ctx.lineJoin = 'round';
+            ctx.beginPath();
+            let penDown = false;
+            for (const s of visible) {
+                if (s.v === null) {
+                    penDown = false;
+                    continue;
+                }
+                if (penDown) ctx.lineTo(xOf(s.t), yOf(s.v));
+                else ctx.moveTo(xOf(s.t), yOf(s.v));
+                penDown = true;
+            }
+            ctx.stroke();
+
+            // One dot per sample
+            ctx.fillStyle = heartbeatState.color;
+            for (const s of points) {
+                ctx.beginPath();
+                ctx.arc(xOf(s.t), yOf(s.v), 2.2 * dpr, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.85)';
+            ctx.font = `${Math.round(10 * dpr)}px monospace`;
+            ctx.fillText(formatOffset(hi), 6 * dpr, 12 * dpr);
+            ctx.fillText(formatOffset(lo), 6 * dpr, h - 4 * dpr);
+
+            if (!heartbeatState.connected && heartbeatState.hasData) {
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+                ctx.font = `bold ${Math.round(10 * dpr)}px monospace`;
+                ctx.fillText('NO SIGNAL', w - 90 * dpr, 12 * dpr);
+            }
+        }
+
+        // Seconds to a signed label: µs below 1 ms, ms otherwise.
+        function formatOffset(seconds) {
+            const sign = seconds > 0 ? '+' : '';
+            return Math.abs(seconds) < 1e-3
+                ? `${sign}${(seconds * 1e6).toFixed(2)} µs`
+                : `${sign}${(seconds * 1e3).toFixed(2)} ms`;
+        }
+
+        // Every 5 seconds, record the latest signed offset (null when disconnected) and keep 2 minutes.
+        function sampleOffset() {
+            const now = Date.now();
+            const value = heartbeatState.connected ? heartbeatState.signedOffset : null;
+            heartbeatState.samples.push({ t: now, v: value });
+            const cutoff = now - CHART_WINDOW_MS;
+            heartbeatState.samples = heartbeatState.samples.filter(s => s.t >= cutoff);
+            try {
+                localStorage.setItem(CHART_STORAGE_KEY, JSON.stringify(heartbeatState.samples));
+            } catch (e) {
+                // Storage full or disabled; the chart still works without persistence.
+            }
+            drawOffsetChart();
+        }
+
+        window.addEventListener('resize', drawOffsetChart);
+        setInterval(sampleOffset, CHART_SAMPLE_MS);
+        setInterval(drawOffsetChart, 1000);
+        setOffsetDisplayMode(heartbeatState.mode);
+
         async function fetchNTP() {
             try {
                 const res = await fetch('/api/ntp', { cache: 'no-store' });
                 const d = await res.json();
                 
                 const offsetEl = document.getElementById('sysOffset');
+                const analogEl = document.getElementById('sysOffsetAnalog');
                 if(d.error) {
                     offsetEl.innerText = "Disconnected / Error";
                     offsetEl.className = "text-xl font-mono font-bold text-red-500";
+                    heartbeatState.connected = false;
+                    heartbeatState.hasData = true;
+                    heartbeatState.offsetText = "Disconnected / Error";
+                    if (analogEl) analogEl.title = heartbeatState.offsetText;
                     document.getElementById('ntpTableBody').innerHTML = `<tr><td colspan="7" class="p-4 text-red-500 whitespace-pre-wrap">${d.error}</td></tr>`;
                     return;
                 }
                 
+                const signedOffset = parseSignedOffset(d.offset);
                 offsetEl.innerText = d.offset || 'Waiting for sync...';
                 offsetEl.className = "text-xl font-mono font-bold text-green-500";
+                heartbeatState.connected = signedOffset !== null;
+                heartbeatState.hasData = true;
+                heartbeatState.offsetText = d.offset || 'Waiting for sync...';
+                heartbeatState.signedOffset = signedOffset;
+                const magnitude = Math.abs(signedOffset ?? 0);
+                heartbeatState.color = magnitude > 0.05 ? '#ef4444' : (magnitude > 0.001 ? '#f59e0b' : '#22c55e');
+                if (analogEl) analogEl.title = heartbeatState.offsetText;
                 
                 document.getElementById('ntpTableBody').innerHTML = (d.sources ||[]).map(s => {
                     const isFocus = s.name.includes('PPS') || s.name.includes('GPS') || s.state.includes('*');
@@ -180,6 +371,9 @@ document.getElementById('configForm').addEventListener('submit', async (e) => {
                 }).join('');
             } catch(e) {
                 console.error("NTP Fetch Failed", e);
+                heartbeatState.connected = false;
+                heartbeatState.hasData = true;
+                heartbeatState.offsetText = "Disconnected / Error";
             }
         }
 

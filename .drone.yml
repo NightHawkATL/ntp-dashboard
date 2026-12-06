@@ -787,4 +787,38 @@ volumes:
     host:
       path: /var/run/docker.sock
 
+---
+# Pipeline 6: Automated GA-only security chore PRs with Gitea notifications
+kind: pipeline
+type: docker
+name: auto-security-chore
+
+platform:
+  os: linux
+  arch: arm64
+
+trigger:
+  event:
+    - cron
+    - custom
+  cron:
+    - weekly-security-chore
+  branch:
+    - pre-update-release
+
+steps:
+  - name: run-auto-security-chore
+    image: python:3.13-alpine
+    environment:
+      GITEA_TOKEN:
+        from_secret: GITEA_TOKEN
+      GITEA_SERVER:
+        from_secret: GITEA_SERVER
+    commands:
+      - apk add --no-cache git
+      - pip install --no-cache-dir -r requirements.txt
+      - git config user.name "ntp-dashboard-bot"
+      - git config user.email "bot@ntp-dashboard.local"
+      - python ci/auto_security_update.py --base-branch pre-update-release
+
 

@@ -172,8 +172,19 @@
         <!-- Metric Cards -->
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-20 gap-6 mb-6">
             <div id="timeOffsetCard" class="bg-white dark:bg-gray-800 rounded-xl shadow p-6 border border-gray-200 dark:border-gray-700 block lg:col-span-10 min-w-[280px] transition-all duration-300">
-                <h2 class="text-lg md:text-base lg:text-md xl:text-lg font-semibold mb-2 text-gray-600 dark:text-gray-300 leading-tight whitespace-nowrap">System Time Offset</h2>
-                <div class="text-xl font-mono font-bold" id="sysOffset">Loading...</div>
+                <div class="flex items-center justify-between gap-2 mb-2">
+                    <h2 class="text-lg md:text-base lg:text-md xl:text-lg font-semibold text-gray-600 dark:text-gray-300 leading-tight whitespace-nowrap">System Time Offset</h2>
+                    <div class="inline-flex items-center bg-gray-200 dark:bg-gray-900/70 p-0.5 rounded-lg border border-gray-300 dark:border-gray-700 text-xs font-medium shrink-0" role="group" aria-label="Offset display mode">
+                        <button type="button" id="offsetModeAnalog" onclick="setOffsetDisplayMode('analog')" class="px-2 py-1 rounded-md transition-all duration-200 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">Analog</button>
+                        <button type="button" id="offsetModeDigital" onclick="setOffsetDisplayMode('digital')" class="px-2 py-1 rounded-md transition-all duration-200 text-gray-500 hover:text-gray-900 dark:hover:text-gray-100">Digital</button>
+                    </div>
+                </div>
+                <div id="sysOffsetDigital" class="hidden">
+                    <div class="text-xl font-mono font-bold" id="sysOffset">Loading...</div>
+                </div>
+                <div id="sysOffsetAnalog" class="relative rounded-lg bg-gray-950/95 border border-gray-200 dark:border-gray-700/80 px-2 py-1.5 overflow-hidden" title="Loading...">
+                    <canvas id="heartbeatCanvas" class="w-full h-28 block"></canvas>
+                </div>
             </div>
             <div id="connModeCard" class="bg-white dark:bg-gray-800 rounded-xl shadow p-6 border border-gray-200 dark:border-gray-700 block lg:col-span-10 min-w-[240px] transition-all duration-300">
                 <h2 class="text-lg md:text-base lg:text-md xl:text-lg font-semibold mb-2 text-gray-600 dark:text-gray-300 leading-tight whitespace-nowrap">Connection Target</h2>
