@@ -9,11 +9,16 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    env:
+      GITHUB_SERVER_URL: https://gh.myservweb.com
+      GITHUB_API_URL: https://gh.myservweb.com/api/v1
     permissions:
       contents: write
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          github-server-url: https://gh.myservweb.com
       
       - name: Create Release
         uses: softprops/action-gh-release@v2
