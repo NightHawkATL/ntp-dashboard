@@ -6,7 +6,7 @@ name: smoke-test
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -31,7 +31,7 @@ name: ollama-pr-review
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -61,7 +61,7 @@ name: docker-publish
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -118,7 +118,7 @@ name: renovate-bot
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -149,7 +149,7 @@ name: weekly-grype-scan
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -529,7 +529,7 @@ name: renovate-grype-guard
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
@@ -795,7 +795,7 @@ name: auto-security-chore
 
 platform:
   os: linux
-  arch: arm64
+  arch: amd64
 
 trigger:
   event:
